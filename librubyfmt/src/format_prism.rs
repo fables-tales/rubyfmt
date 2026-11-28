@@ -2679,6 +2679,10 @@ fn element_forces_chain_to_multiline(element: &prism::Node) -> bool {
         return block_body_renders_multiline(block.opening_loc().as_slice(), block.body());
     } else if let Some(lambda) = element.as_lambda_node() {
         return block_body_renders_multiline(lambda.opening_loc().as_slice(), lambda.body());
+    } else if let Some(parens) = element.as_parentheses_node() {
+        return parens
+            .body()
+            .is_some_and(|body| statements_force_multiline(&body));
     }
 
     false
@@ -2688,8 +2692,42 @@ fn block_body_renders_multiline(opening: &[u8], body: Option<prism::Node>) -> bo
     if opening == b"do" {
         return true;
     }
-    body.and_then(|n| n.as_statements_node())
-        .is_some_and(|statements| statements.body().len() > 1)
+    body.is_some_and(|b| statements_force_multiline(&b))
+}
+
+fn statements_force_multiline(node: &prism::Node) -> bool {
+    if let Some(statements) = node.as_statements_node() {
+        let body = statements.body();
+        body.len() > 1 || body.first().is_some_and(|n| always_renders_multiline(&n))
+    } else {
+        always_renders_multiline(node)
+    }
+}
+
+/// Returns true if a node is guaranteed to render across multiple lines, no matter
+/// whether it is inside a breakable. This is stricter than [`is_multilinable_node`]
+/// which detects nodes that merely *can* be multiline
+fn always_renders_multiline(node: &prism::Node) -> bool {
+    use prism::Node;
+    match node {
+        // These are always rendered with an `end` on its own line.
+        Node::CaseNode { .. }
+        | Node::CaseMatchNode { .. }
+        | Node::BeginNode { .. }
+        | Node::ForNode { .. }
+        | Node::ClassNode { .. }
+        | Node::ModuleNode { .. }
+        | Node::SingletonClassNode { .. } => true,
+        // Conditionals are only multiline in their block form; modifier and ternary
+        // forms render inline.
+        Node::IfNode { .. } => node.as_if_node().unwrap().end_keyword_loc().is_some(),
+        Node::UnlessNode { .. } => node.as_unless_node().unwrap().end_keyword_loc().is_some(),
+        Node::WhileNode { .. } => node.as_while_node().unwrap().end_keyword_loc().is_some(),
+        Node::UntilNode { .. } => node.as_until_node().unwrap().end_keyword_loc().is_some(),
+        // Endless method definitions (`def foo = 1`) render inline.
+        Node::DefNode { .. } => node.as_def_node().unwrap().end_keyword_loc().is_some(),
+        _ => false,
+    }
 }
 
 /// Finds an appropriate starting loc for a call node inside a call chain.
@@ -3304,7 +3342,8 @@ fn is_multilinable_node(node: &prism::Node) -> bool {
         Node::ForNode { .. }
         | Node::DefNode { .. }
         | Node::ClassNode { .. }
-        | Node::ModuleNode { .. } => true,
+        | Node::ModuleNode { .. }
+        | Node::SingletonClassNode { .. } => true,
         _ => false,
     }
 }
