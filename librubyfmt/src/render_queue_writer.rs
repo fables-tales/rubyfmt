@@ -179,11 +179,6 @@ impl<'src> RenderQueueWriter<'src> {
             be.write_tokens(ConvertType::SingleLine, &mut tokens);
             let tokens = Self::render_as(accum, ctx, tokens);
             ctx.release_buffer(tokens);
-            // after running accum looks like this (or some variant):
-            // [.., Comma, Space, DirectPart {part: ""}, <close_delimiter>]
-            // so we remove items at positions length-2 until there is nothing
-            // in that position that is garbage.
-            accum.clear_breakable_garbage();
         }
     }
 
