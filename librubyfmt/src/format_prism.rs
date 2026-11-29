@@ -1672,9 +1672,15 @@ fn format_parameters_node<'src>(ps: &mut ParserState<'src>, params: prism::Param
         format_list_like_thing(ps, optionals, end_offset, false);
     }
     fn fmt_rest<'a>(ps: &mut ParserState<'a>, params: prism::ParametersNode<'a>) {
-        let rest = params.rest();
-        if let Some(rest) = rest {
-            format_node(ps, rest);
+        if let Some(rest) = params.rest() {
+            if rest.as_implicit_rest_node().is_some() {
+                // An implicit rest is just a trailing comma (`def foo(a,)`).
+                if !params.requireds().is_empty() || !params.optionals().is_empty() {
+                    ps.emit_comma();
+                }
+            } else {
+                format_node(ps, rest);
+            }
         }
     }
     fn fmt_posts<'a>(ps: &mut ParserState<'a>, params: prism::ParametersNode<'a>) {
@@ -2895,7 +2901,6 @@ fn format_brace_block_body<'src>(
     ps: &mut ParserState<'src>,
     body: Option<prism::Node<'src>>,
     opening_start_offset: SourceOffset,
-    closing_end_offset: SourceOffset,
     end_offset: SourceOffset,
 ) {
     let has_body = body.is_some();
@@ -2922,12 +2927,13 @@ fn format_brace_block_body<'src>(
                         ps.emit_soft_newline();
                         ps.emit_soft_indent();
                         format_node(ps, node);
-                        ps.emit_soft_newline();
+                        ps.shift_comments();
+                        ps.emit_collapsing_newline();
                     }
                 });
             }
         }
-    } else if ps.has_comment_in_offset_span(opening_start_offset, closing_end_offset) {
+    } else if ps.has_comment_in_offset_span(opening_start_offset, end_offset) {
         ps.emit_soft_newline();
     }
 
@@ -2989,7 +2995,6 @@ fn format_block_node<'src>(ps: &mut ParserState<'src>, block_node: prism::BlockN
                 ps,
                 block_node.body(),
                 block_node.opening_loc().start(),
-                block_node.closing_loc().end(),
                 block_node.location().end(),
             );
         });
@@ -3022,11 +3027,22 @@ fn format_block_parameters_names<'src>(
     end_offset: SourceOffset,
 ) {
     let has_locals = !locals.is_empty();
+    // A trailing comma before block locals (`|x, ;y|`) is represented as an
+    // implicit rest. We suppress its separator in `format_parameters_node`, so
+    // remember to add the space needed before the locals separator here.
+    let trailing_comma_before_locals = parameters.as_ref().is_some_and(|params| {
+        params
+            .rest()
+            .is_some_and(|rest| rest.as_implicit_rest_node().is_some())
+    });
 
     if let Some(parameters) = parameters {
         format_parameters_node(ps, parameters);
     }
     if has_locals {
+        if trailing_comma_before_locals {
+            ps.emit_space();
+        }
         ps.emit_ident(b";");
         ps.with_start_of_line(false, |ps| {
             format_list_like_thing(ps, locals, end_offset, true);
@@ -3252,12 +3268,20 @@ fn format_array_pattern_node<'src>(
                 }
 
                 let has_rest = if let Some(rest_node) = rest {
-                    if !requireds.is_empty() {
-                        ps.emit_comma();
-                        ps.emit_soft_newline();
+                    if rest_node.as_implicit_rest_node().is_some() {
+                        // An implicit rest is just a trailing comma (`[a,]`); it
+                        // renders nothing, so don't emit a separator after it.
+                        if !requireds.is_empty() {
+                            ps.emit_comma();
+                        }
+                    } else {
+                        if !requireds.is_empty() {
+                            ps.emit_comma();
+                            ps.emit_soft_newline();
+                        }
+                        ps.emit_soft_indent();
+                        ps.with_start_of_line(false, |ps| format_node(ps, rest_node));
                     }
-                    ps.emit_soft_indent();
-                    ps.with_start_of_line(false, |ps| format_node(ps, rest_node));
                     true
                 } else {
                     false
@@ -4529,7 +4553,6 @@ fn format_lambda_node<'src>(ps: &mut ParserState<'src>, lambda_node: prism::Lamb
                     ps,
                     lambda_node.body(),
                     lambda_node.opening_loc().start(),
-                    lambda_node.closing_loc().end(),
                     lambda_node.location().end(),
                 );
             });
@@ -5165,7 +5188,9 @@ fn non_null_positions(params: &prism::ParametersNode) -> [bool; 7] {
     [
         !params.requireds().is_empty(),
         !params.optionals().is_empty(),
-        params.rest().is_some(),
+        params
+            .rest()
+            .is_some_and(|rest| rest.as_implicit_rest_node().is_none()),
         !params.posts().is_empty(),
         !params.keywords().is_empty(),
         params.keyword_rest().is_some(),

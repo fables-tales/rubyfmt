@@ -170,14 +170,6 @@ impl<'src> ConcreteLineToken<'src> {
         }
     }
 
-    pub fn is_single_line_breakable_garbage(&self) -> bool {
-        match self {
-            Self::DirectPart { part } => part.is_empty(),
-            Self::Space => true,
-            _ => false,
-        }
-    }
-
     pub fn is_newline(&self) -> bool {
         match self {
             Self::HardNewLine => true,

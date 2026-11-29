@@ -15,10 +15,6 @@ impl<'src> Intermediary<'src> {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.tokens.len()
-    }
-
     pub fn into_tokens(self) -> Vec<ConcreteLineToken<'src>> {
         self.tokens
     }
@@ -59,18 +55,6 @@ impl<'src> Intermediary<'src> {
             self.tokens.push(lt);
         }
         self.debug_assert_newlines();
-    }
-
-    pub fn clear_breakable_garbage(&mut self) {
-        // after running self.tokens looks like this (or some variant):
-        // [.., Comma, Space, DirectPart {part: ""}, <close_delimiter>]
-        // so we remove items at positions length-2 until there is nothing
-        // in that position that is garbage.
-        while self.tokens.len() > 2
-            && self.tokens[self.len() - 2].is_single_line_breakable_garbage()
-        {
-            self.tokens.remove(self.len() - 2);
-        }
     }
 
     #[cfg(debug_assertions)]
