@@ -2238,7 +2238,7 @@ fn format_unary_operator<'src>(
         // +/- with numerals lex differently with and without spaces, e.g.
         // `+ 1` is not equivalent to `+1`, see https://github.com/ruby/prism/blob/7e8c702c33cd6188a9a34bb2f87d6841862b29b9/src/prism.c#L11145
         // `+1` will be an `IntegerNode`, so here we'll always render with a space.
-        if matches!(method_name, b"-@" | b"+@") && leftmost_receiver_is_numeric_literal(&receiver) {
+        if matches!(method_name, b"-@" | b"+@") && unary_sign_needs_space(&receiver) {
             ps.emit_space();
         }
         if is_not_with_parens {
@@ -2252,7 +2252,7 @@ fn format_unary_operator<'src>(
     });
 }
 
-fn leftmost_receiver_is_numeric_literal(node: &prism::Node) -> bool {
+fn unary_sign_needs_space(node: &prism::Node) -> bool {
     use prism::Node;
 
     if matches!(
@@ -2265,8 +2265,17 @@ fn leftmost_receiver_is_numeric_literal(node: &prism::Node) -> bool {
         return true;
     }
 
-    match node.as_call_node().and_then(|call| call.receiver()) {
-        Some(receiver) => leftmost_receiver_is_numeric_literal(&receiver),
+    let Some(call_node) = node.as_call_node() else {
+        return false;
+    };
+
+    // `**` binds more tightly than other unary operators
+    if call_node.call_operator_loc().is_none() && call_node.name().as_slice() == b"**" {
+        return false;
+    }
+
+    match call_node.receiver() {
+        Some(receiver) => unary_sign_needs_space(&receiver),
         None => false,
     }
 }
