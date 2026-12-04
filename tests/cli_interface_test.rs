@@ -2,6 +2,7 @@ use assert_cmd::Command;
 use std::{
     fs::{self, create_dir, read_to_string},
     io::Write,
+    time::{Duration, SystemTime},
 };
 use tempfile::{NamedTempFile, tempdir};
 
@@ -109,20 +110,18 @@ fn test_i_flag_no_changes() {
         .tempfile()
         .unwrap();
     writeln!(unchanged_file, "a(1, 2, 3)").unwrap();
-    let unchanged_file_start_mtime = std::fs::metadata(unchanged_file.path())
-        .unwrap()
-        .modified()
-        .unwrap();
     let mut changed_file = tempfile::Builder::new()
         .prefix("rubyfmt")
         .suffix(".rb")
         .tempfile()
         .unwrap();
     writeln!(changed_file, "a 1,2,3").unwrap();
-    let changed_file_start_mtime = std::fs::metadata(changed_file.path())
-        .unwrap()
-        .modified()
-        .unwrap();
+
+    // Give both files an mtime far enough in the past that formatting a file
+    // always produces a different mtime, even on filesystems with coarse timestamp granularity.
+    let old_mtime = SystemTime::now() - Duration::from_secs(1_000_000_000);
+    unchanged_file.as_file().set_modified(old_mtime).unwrap();
+    changed_file.as_file().set_modified(old_mtime).unwrap();
 
     Command::cargo_bin("rubyfmt-main")
         .unwrap()
@@ -142,8 +141,8 @@ fn test_i_flag_no_changes() {
         .modified()
         .unwrap();
 
-    assert_eq!(unchanged_file_start_mtime, unchanged_file_end_mtime);
-    assert_ne!(changed_file_start_mtime, changed_file_end_mtime)
+    assert_eq!(old_mtime, unchanged_file_end_mtime);
+    assert_ne!(old_mtime, changed_file_end_mtime)
 }
 
 #[test]
