@@ -662,9 +662,9 @@ checksum = "2b15c43186be67a4fd63bee50d0303afffcef381492ebe2c5d87f324e1b8815c"
 
 [[package]]
 name = "ruby-prism"
-version = "2.2.0"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cce43fe0b29fa3ec6f9bb9a37beb997249239b8d922bd6bf4311eab642720d5"
+checksum = "08c7454f55f588ac8a02e0d240acf6638afab29c92fad4dc7f19c85aca3c0897"
 dependencies = [
  "ruby-prism-sys",
  "serde",
@@ -673,9 +673,9 @@ dependencies = [
 
 [[package]]
 name = "ruby-prism-sys"
-version = "2.2.0"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab987804d236a4e906ffc9c899e1af986c873facc4b158a9ad2ab53555082623"
+checksum = "1fcfca28ae22c5f9ca3c93b7e0fd7c8d9e27efe0f845d703b335b18bde125752"
 dependencies = [
  "cc",
  "shlex",
