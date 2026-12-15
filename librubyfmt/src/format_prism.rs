@@ -3969,17 +3969,27 @@ fn format_conditional_node<'src>(
                 );
             }
             Conditional::If(_) | Conditional::Unless(_) => {
-                ps.conditional_layout_of(
-                    conditional_keyword,
-                    |ps| format_node(ps, conditional.predicate()),
-                    |ps| {
-                        if let Some(statements) = conditional.statements()
-                            && let Some(first_statement) = statements.body().first()
-                        {
-                            format_node(ps, first_statement);
-                        }
-                    },
-                );
+                // If this is a guard clause (`in foo if bar`), then it must stay as a modifier
+                if ps.current_formatting_context() == FormattingContext::Pattern {
+                    format_inline_conditional(
+                        ps,
+                        conditional.predicate(),
+                        conditional.statements(),
+                        conditional_keyword,
+                    );
+                } else {
+                    ps.conditional_layout_of(
+                        conditional_keyword,
+                        |ps| format_node(ps, conditional.predicate()),
+                        |ps| {
+                            if let Some(statements) = conditional.statements()
+                                && let Some(first_statement) = statements.body().first()
+                            {
+                                format_node(ps, first_statement);
+                            }
+                        },
+                    );
+                }
             }
         }
     } else {
@@ -4108,7 +4118,9 @@ fn format_in_node<'src>(ps: &mut ParserState<'src>, in_node: prism::InNode<'src>
 
     ps.with_start_of_line(false, |ps| {
         ps.emit_space();
-        format_node(ps, in_node.pattern());
+        ps.with_formatting_context(FormattingContext::Pattern, |ps| {
+            format_node(ps, in_node.pattern());
+        });
     });
 
     ps.new_block(|ps| {

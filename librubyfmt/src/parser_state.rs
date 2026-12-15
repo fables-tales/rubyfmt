@@ -20,6 +20,7 @@ pub enum FormattingContext {
     ClassOrModule,
     Def,
     IfOp,
+    Pattern,
     StringEmbexpr,
     HashType(HashType),
 }
