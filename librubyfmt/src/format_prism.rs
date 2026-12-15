@@ -3822,26 +3822,29 @@ fn format_hash_pattern_node<'src>(
         BreakableDelims::for_hash()
     };
 
-    ps.with_start_of_line(false, |ps| {
-        ps.new_block(|ps| {
-            ps.breakable_of(delims, |ps| {
-                for (i, element) in elements.iter().enumerate() {
-                    if i > 0 {
-                        ps.emit_comma();
-                        ps.emit_soft_newline();
+    // Hash patterns only support symbol-label keys
+    ps.with_formatting_context(FormattingContext::HashType(HashType::SymbolKey), |ps| {
+        ps.with_start_of_line(false, |ps| {
+            ps.new_block(|ps| {
+                ps.breakable_of(delims, |ps| {
+                    for (i, element) in elements.iter().enumerate() {
+                        if i > 0 {
+                            ps.emit_comma();
+                            ps.emit_soft_newline();
+                        }
+                        ps.emit_soft_indent();
+                        ps.with_start_of_line(false, |ps| format_node(ps, element));
                     }
-                    ps.emit_soft_indent();
-                    ps.with_start_of_line(false, |ps| format_node(ps, element));
-                }
 
-                if let Some(rest_node) = hash_pattern_node.rest() {
-                    if !elements.is_empty() {
-                        ps.emit_comma();
-                        ps.emit_soft_newline();
+                    if let Some(rest_node) = hash_pattern_node.rest() {
+                        if !elements.is_empty() {
+                            ps.emit_comma();
+                            ps.emit_soft_newline();
+                        }
+                        ps.emit_soft_indent();
+                        ps.with_start_of_line(false, |ps| format_node(ps, rest_node));
                     }
-                    ps.emit_soft_indent();
-                    ps.with_start_of_line(false, |ps| format_node(ps, rest_node));
-                }
+                });
             });
         });
     });
