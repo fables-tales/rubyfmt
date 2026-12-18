@@ -23,6 +23,17 @@ pub enum FormattingContext {
     Pattern,
     StringEmbexpr,
     HashType(HashType),
+    ListElement(ListElementPolicy),
+    Splat,
+    BlockArgument,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListElementPolicy {
+    /// The element must be a primary expression, so a command-style call is never valid
+    PrimaryOnly,
+    /// The element is the sole argument of a call-like construct, where a command-style call is valid
+    AllowSoleCommandCall,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,6 +375,17 @@ impl<'src> ParserState<'src> {
         self.formatting_context.pop();
     }
 
+    pub(crate) fn with_statement_context<F>(&mut self, f: F)
+    where
+        F: FnOnce(&mut ParserState<'src>),
+    {
+        if self.current_formatting_context_forbids_command_calls() {
+            self.with_formatting_context(FormattingContext::Main, f);
+        } else {
+            f(self);
+        }
+    }
+
     pub(crate) fn on_line(&mut self, line_number: LineNumber) {
         if line_number < self.current_orig_line_number {
             return;
@@ -675,6 +697,16 @@ impl<'src> ParserState<'src> {
             || self.current_formatting_context() == FormattingContext::IfOp
     }
 
+    pub(crate) fn current_formatting_context_forbids_command_calls(&self) -> bool {
+        matches!(
+            self.current_formatting_context(),
+            FormattingContext::ListElement(ListElementPolicy::PrimaryOnly)
+                | FormattingContext::HashType(_)
+                | FormattingContext::Splat
+                | FormattingContext::BlockArgument
+        )
+    }
+
     pub(crate) fn hash_type_from_formatting_context(&self) -> Option<&HashType> {
         self.formatting_context
             .iter()
@@ -943,6 +975,17 @@ impl<'src> ParserState<'src> {
         !self.heredoc_strings.is_empty()
     }
 
+    pub(crate) fn with_preserved_pending_heredocs<F>(&mut self, f: F)
+    where
+        F: FnOnce(&mut ParserState<'src>),
+    {
+        let saved = std::mem::take(&mut self.heredoc_strings);
+        f(self);
+        let from_f = std::mem::take(&mut self.heredoc_strings);
+        self.heredoc_strings = saved;
+        self.heredoc_strings.extend(from_f);
+    }
+
     pub(crate) fn write<W: Write>(self, writer: &mut W) -> io::Result<()> {
         let rqw = RenderQueueWriter::new(self.consume_to_render_queue());
         rqw.write(writer)
@@ -1052,16 +1095,27 @@ impl<'src> ParserState<'src> {
             ps.new_block(format_statement);
         });
 
+        let statement_heredocs = std::mem::take(&mut self.heredoc_strings);
+        let entry = self
+            .breakable_entry_stack
+            .last_mut()
+            .expect("just pushed InlineConditional")
+            .as_conditional_layout_mut()
+            .expect("just pushed InlineConditional");
+        entry.gather_heredocs(statement_heredocs);
+        entry.switch_to_predicate();
+
+        self.with_start_of_line(false, |ps| {
+            ps.new_block(format_predicate);
+        });
+
+        let predicate_heredocs = std::mem::take(&mut self.heredoc_strings);
         self.breakable_entry_stack
             .last_mut()
             .expect("just pushed InlineConditional")
             .as_conditional_layout_mut()
             .expect("just pushed InlineConditional")
-            .switch_to_predicate();
-
-        self.with_start_of_line(false, |ps| {
-            ps.new_block(format_predicate);
-        });
+            .gather_heredocs(predicate_heredocs);
 
         let cle = self
             .breakable_entry_stack
