@@ -1,0 +1,159 @@
+#!/bin/bash
+# Detached GPG signatures for every commit on trunk and every tag, stored in .sigs/.
+# History is never rewritten: no commit, tag or ref is changed.
+#
+#   script/sign_history [-k KEYID]     sign anything not yet signed
+#   script/sign_history --verify       verify every signature in .sigs/
+#
+# KEYID defaults to `git config user.signingkey`. SIGN_REF picks the branch (default: trunk).
+# Safe to interrupt: each file is written to a temp file and renamed into place, and a rerun
+# skips everything already signed. See .sigs/README.md for the file format.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+SIGS=.sigs
+REF=${SIGN_REF:-trunk}
+MODE=sign
+KEY=$(git config user.signingkey || true)
+
+while (( $# )); do
+    case $1 in
+        -k|--key) KEY=$2; shift 2 ;;
+        --verify) MODE=verify; shift ;;
+        -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
+TMP=$(mktemp -d)
+PART=
+trap 'rm -rf "$TMP"; [[ -z $PART ]] || rm -f "$PART"' EXIT
+trap 'clear_line; echo "Interrupted. Everything written so far is complete; run again to continue." >&2; exit 130' INT TERM
+
+# Progress bar on stderr, only when it's a terminal.
+progress() { # <label> <done> <total>
+    [[ -t 2 ]] || return 0
+    local width=40 total=$3 filled bar rest
+    (( total > 0 )) || total=1
+    filled=$(( $2 * width / total ))
+    printf -v bar '%*s' "$filled" ''
+    printf -v rest '%*s' "$(( width - filled ))" ''
+    printf '\r%-8s [%s%s] %3d%% %d/%d' "$1" "${bar// /#}" "${rest// /.}" "$(( $2 * 100 / total ))" "$2" "$3" >&2
+}
+clear_line() { if [[ -t 2 ]]; then printf '\r\033[K' >&2; fi; }
+note() { clear_line; echo "$*"; }
+
+# The text that a tag signature covers: the tag name bound to the exact object it points at.
+tag_payload() {
+    printf 'tag %s\nobject %s\ncommit %s\n' "$1" "$(git rev-parse "refs/tags/$1")" "$(git rev-parse "refs/tags/$1^{commit}")"
+}
+
+# Prints the fingerprint that made a valid signature, or fails.
+check_sig() { # <sigfile> <payloadfile>
+    gpg --batch --status-fd 1 --verify "$1" "$2" 2>/dev/null | awk '$2 == "VALIDSIG" { print $3; found = 1 } END { exit !found }'
+}
+
+header_field() { # <sigfile> <field>
+    sed -n "s/^$2: //p; /^-----BEGIN/q" "$1" | head -n 1
+}
+
+if [[ $MODE == verify ]]; then
+    bad=0 ok=0 missing=0
+    verify_one() { # <sigfile> <payloadfile>
+        local fpr claimed
+        claimed=$(header_field "$1" Key)
+        if fpr=$(check_sig "$1" "$2") && [[ $fpr == "$claimed" ]]; then
+            ok=$((ok + 1)); echo "$fpr" >> "$TMP/signers"
+        else
+            note "BAD: $1" >&2; bad=$((bad + 1))
+        fi
+    }
+    total=$(git rev-list --count "$REF") n=0
+    while read -r sha; do
+        n=$((n + 1))
+        f=$SIGS/commits/$sha.asc
+        if [[ -f $f ]]; then git cat-file commit "$sha" > "$TMP/p"; verify_one "$f" "$TMP/p"
+        else missing=$((missing + 1)); fi
+        progress commits "$n" "$total"
+    done < <(git rev-list "$REF")
+    clear_line
+    total=$(git for-each-ref refs/tags | wc -l | tr -d ' ') n=0
+    while read -r tag; do
+        n=$((n + 1))
+        f=$SIGS/tags/$tag.asc
+        if [[ -f $f ]]; then tag_payload "$tag" > "$TMP/p"; verify_one "$f" "$TMP/p"
+        else missing=$((missing + 1)); fi
+        progress tags "$n" "$total"
+    done < <(git for-each-ref --format='%(refname:lstrip=2)' refs/tags)
+    clear_line
+    echo "$ok good, $bad bad, $missing unsigned"
+    touch "$TMP/signers"
+    sort -u "$TMP/signers" | while read -r fpr; do
+        echo "signed by: $fpr $(gpg --batch --with-colons --list-keys "$fpr" 2>/dev/null | awk -F: '$1 == "uid" { print $10; exit }')"
+    done
+    echo "Check those fingerprints against ones you trust; keys in $SIGS/keys/ are only as trustworthy as this repo."
+    (( bad == 0 ))
+    exit
+fi
+
+[[ -n $KEY ]] || { echo "no key: pass -k KEYID or set git config user.signingkey" >&2; exit 2; }
+# Let a terminal pinentry find this terminal to ask for the passphrase.
+if [[ -z ${GPG_TTY:-} && -t 0 ]]; then
+    GPG_TTY=$(tty)
+    export GPG_TTY
+    gpg-connect-agent updatestartuptty /bye > /dev/null 2>&1 || true
+fi
+FPR=$(gpg --batch --with-colons --list-secret-keys "$KEY" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+[[ -n $FPR ]] || { echo "no secret key for $KEY" >&2; exit 1; }
+UID_STR=$(gpg --batch --with-colons --list-keys "$FPR" | awk -F: '$1 == "uid" { print $10; exit }')
+echo test | gpg --local-user "$FPR" --clearsign > /dev/null || { echo "cannot sign with $KEY" >&2; exit 1; }
+
+mkdir -p "$SIGS/commits" "$SIGS/tags" "$SIGS/keys"
+gpg --batch --armor --export "$FPR" > "$TMP/key" && mv "$TMP/key" "$SIGS/keys/$FPR.asc"
+
+write_sig() { # <dest> <payloadfile> <payload description> <object>
+    PART="$1.tmp.$$"
+    {
+        printf 'Signer: %s\nKey: %s\nObject: %s\nPayload: %s\n\n' "$UID_STR" "$FPR" "$4" "$3"
+        gpg --batch --yes --quiet --local-user "$FPR" --armor --detach-sign --output - "$2"
+    } > "$PART"
+    mv "$PART" "$1"
+    PART=
+}
+
+signed=0
+total=$(git rev-list --count "$REF")
+n=0
+while read -r sha; do
+    n=$((n + 1))
+    # A commit never changes, so an existing file is final.
+    if [[ ! -f $SIGS/commits/$sha.asc ]]; then
+        git cat-file commit "$sha" > "$TMP/p"
+        write_sig "$SIGS/commits/$sha.asc" "$TMP/p" "git cat-file commit $sha" "$sha"
+        signed=$((signed + 1))
+    fi
+    progress commits "$n" "$total"
+done < <(git rev-list "$REF")
+clear_line
+echo "commits on $REF: $signed newly signed, $total total"
+
+signed=0
+total=$(git for-each-ref refs/tags | wc -l | tr -d ' ')
+n=0
+while read -r tag; do
+    n=$((n + 1))
+    mkdir -p "$(dirname "$SIGS/tags/$tag")"
+    f=$SIGS/tags/$tag.asc
+    obj=$(git rev-parse "refs/tags/$tag")
+    # Re-sign only if missing or the tag now points somewhere else.
+    if [[ ! -f $f || $(header_field "$f" Object) != "$obj" ]]; then
+        if [[ -f $f ]]; then note "  tag $tag moved; re-signing"; fi
+        tag_payload "$tag" > "$TMP/p"
+        write_sig "$f" "$TMP/p" "tag statement (see README.md)" "$obj"
+        signed=$((signed + 1))
+    fi
+    progress tags "$n" "$total"
+done < <(git for-each-ref --format='%(refname:lstrip=2)' refs/tags)
+clear_line
+echo "tags: $signed newly signed, $total total"
+echo "Review and commit $SIGS/. The commit adding them is signed on the next run."
