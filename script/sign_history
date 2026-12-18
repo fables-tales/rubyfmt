@@ -21,6 +21,7 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 SIGS=.sigs
+PQ_ANCHOR='# post-quantum signature'   # marks a block gpg can't read; see .sigs/README.md
 REF=${SIGN_REF:-trunk}
 MODE=sign
 VERBOSE=0
@@ -87,9 +88,16 @@ header_fields() { # <sigfile> <field>
 header_field() { header_fields "$@" | awk 'NR == 1'; }   # awk reads it all: no SIGPIPE under pipefail
 
 # Splits a file's armored signature blocks into <prefix>1, <prefix>2, ... and prints how many.
+# For a block with a post-quantum anchor line before it, <prefix>a<n> holds the anchor's
+# fingerprint.
 split_blocks() { # <sigfile> <prefix>
     rm -f "$2"*
-    awk -v p="$2" '/^-----BEGIN PGP SIGNATURE-----$/ { n++; on = 1 } on { print > (p n) } /^-----END PGP SIGNATURE-----$/ && on { on = 0; close(p n) } END { print n + 0 }' "$1"
+    awk -v p="$2" -v anchor="$PQ_ANCHOR" '
+        index($0, anchor) == 1 { a = $NF; next }
+        /^-----BEGIN PGP SIGNATURE-----$/ { n++; on = 1; if (a != "") { print a > (p "a" n); close(p "a" n); a = "" } }
+        on { print > (p n) }
+        /^-----END PGP SIGNATURE-----$/ && on { on = 0; close(p n) }
+        END { print n + 0 }' "$1"
 }
 
 # sq's verdict on one signature block: "OK <fpr>", "UNAUTH <fpr>", "NOKEY <id>" or "BAD <id>".
@@ -154,6 +162,10 @@ if [[ $MODE == verify ]]; then
             problem BAD "$nblocks signatures but the header lists $nclaimed keys" "$1"; bad=$((bad + 1)); return
         fi
         for (( i = 1; i <= nblocks; i++ )); do
+            if [[ -f $TMP/ba$i && $(< "$TMP/ba$i") != "$(sed -n "${i}p" <<< "$claimed")" ]]; then
+                fail="post-quantum anchor before signature $i names $(< "$TMP/ba$i"), but the header says $(sed -n "${i}p" <<< "$claimed")"
+                break
+            fi
             read -r status id <<< "$(sq_check "$TMP/b$i" "$2")"
             if [[ $status == UNAUTH || $status == NOKEY ]]; then
                 # sq can't vouch for this signer: maybe gpg can.
@@ -252,6 +264,12 @@ if ! sq --batch sign --signer "$FPR" --signature-file "$TMP/sig" "$TMP/p" > /dev
     "${SQ[@]}" --batch sign --signer "$FPR" --signature-file "$TMP/sig" "$TMP/p" > /dev/null 2>&1 \
         || { echo "cannot sign with $FPR (wrong password?)" >&2; exit 1; }
 fi
+# A post-quantum signature gets an anchor line before its block, so the blocks gpg can't read
+# are easy to strip: sed "/^$PQ_ANCHOR/,/^-----END PGP SIGNATURE-----\$/d" leaves the rest.
+ANCHOR=
+if sq packet dump "$TMP/sig" 2>/dev/null | grep -E 'Pk algo: *(ML-DSA|SLH-DSA)' > /dev/null; then
+    ANCHOR="$PQ_ANCHOR, gpg can't verify it: $FPR"
+fi
 rm -f "$TMP/sig"
 
 mkdir -p "$SIGS/commits" "$SIGS/tags" "$SIGS/keys"
@@ -268,7 +286,9 @@ write_sig() { # <dest> <payloadfile> <payload description> <object> <fresh>
     {
         if [[ $5 == 0 ]]; then sed -n '/^-----BEGIN/q; /^Signer: /p; /^Key: /p' "$1"; fi
         printf 'Signer: %s\nKey: %s\nObject: %s\nPayload: %s\n\n' "$UID_STR" "$FPR" "$4" "$3"
-        if [[ $5 == 0 ]]; then sed -n '/^-----BEGIN/,$p' "$1"; echo; fi
+        # Everything after the header's blank line: earlier blocks and their anchors.
+        if [[ $5 == 0 ]]; then awk 'body { print } /^$/ { body = 1 }' "$1"; echo; fi
+        if [[ -n $ANCHOR ]]; then echo "$ANCHOR"; fi
         cat "$TMP/sig"
     } > "$PART"
     mv "$PART" "$1"

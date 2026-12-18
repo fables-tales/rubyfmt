@@ -28,7 +28,8 @@ cover a statement that's no longer true, so they're replaced.
 
 Each file starts with a short header: a `Signer` and `Key` (fingerprint) pair per signature,
 then `Object` and `Payload`. After a blank line comes one ASCII-armored signature block per
-signature, in the same order as the pairs:
+signature, in the same order as the pairs. A post-quantum block, which gpg can't read, has
+an anchor line right before it that names its key:
 
 ```
 Signer: Fable Tales <fable@talenet.org>
@@ -42,13 +43,21 @@ Payload: git cat-file commit <sha>
 ...gpg signature...
 -----END PGP SIGNATURE-----
 
+# post-quantum signature, gpg can't verify it: 9CCD5A0F42A0A63209D356D80EE857A9252E79F1CD8812FFD65AA17726A13771
 -----BEGIN PGP SIGNATURE-----
 ...post-quantum signature...
 -----END PGP SIGNATURE-----
 ```
 
-To check one block by hand, cut it out first. gpg can't read the post-quantum block, and sq
-only reads the first block of a file. For block N:
+To check the gpg signatures by hand, strip the post-quantum blocks and give gpg the rest:
+
+```sh
+strip_pq() { sed '/^# post-quantum signature/,/^-----END PGP SIGNATURE-----$/d' "$1"; }
+git cat-file commit <sha> | gpg --verify <(strip_pq .sigs/commits/<sha>.asc) -
+```
+
+sq only reads the first block of a file, so to check any one block with sq (or gpg), cut it
+out first. For block N:
 
 ```sh
 block() { awk -v n="$1" '/^-----BEGIN PGP/ { i++ } i == n' "$2" | sed '/^-----END PGP/q'; }
