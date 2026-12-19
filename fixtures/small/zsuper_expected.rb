@@ -1,3 +1,0 @@
-def foo
-  super
-end

@@ -1,2 +1,0 @@
-NOKOGIRI::XML "<p>"
-

@@ -1,3 +1,0 @@
-def bees
-  super()
-end

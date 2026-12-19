@@ -1,2 +1,0 @@
-def defined?
-end

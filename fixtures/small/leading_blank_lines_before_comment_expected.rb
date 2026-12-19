@@ -1,3 +1,0 @@
-# comment
-def foo
-end

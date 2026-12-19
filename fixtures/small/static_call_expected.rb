@@ -1,1 +1,0 @@
-CGI::escape("foo")

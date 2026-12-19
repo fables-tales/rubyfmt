@@ -1,3 +1,0 @@
-begin
-rescue => e
-end

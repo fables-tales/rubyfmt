@@ -1,1 +1,0 @@
-alias bees defined?
